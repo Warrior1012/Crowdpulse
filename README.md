@@ -1,56 +1,63 @@
 # CrowdPulse
 
-CrowdPulse is a full-stack crowd-monitoring and incident-response prototype. It combines an operations dashboard, a Node.js API, PostgreSQL persistence, crowd-reading simulations, camera/sensor integration, and an optional Python AI service.
+CrowdPulse is a full-stack crowd-monitoring and incident-response **prototype**. It combines a React + Vite dashboard, Node.js/Express + Socket.IO API, PostgreSQL persistence, a synthetic sensor simulator, a camera/CV pipeline, and a separate Python/FastAPI AI service.
 
-Treat this as a prototype: simulated readings and model predictions are not validated real-world safety performance and must not be the sole basis for emergency decisions.
+> **Safety limitation:** CrowdPulse has not been validated for real-world crowd control or emergency response. Synthetic readings, heuristic alerts, and model outputs are demonstration signals only. A qualified human operator must make operational decisions.
 
-## Main components
+## Current deployment
 
-- **Dashboard:** React + Vite; the current built dashboard is served from `backend/public/`.
-- **API:** Node.js, Express, Socket.IO, and PostgreSQL.
-- **Simulation:** `backend/simulator.js` generates synthetic crowd readings for demonstrations.
-- **AI service:** Python/FastAPI service under `ai-service/` with scikit-learn/XGBoost model artifacts.
+- Dashboard/API: https://crowdpulse-5z8o.onrender.com
+- AI service: https://crowdpulse-ai-native.onrender.com
+- Hosting: Render (the active Node.js service currently uses the repository Dockerfile).
+- Database: a separate Supabase PostgreSQL project in the Mumbai region. The initial application schema and six venue SOP records have been applied.
+- The active Render service must have its `DATABASE_URL` updated to the new CrowdPulse Supabase database before database persistence is considered operational. Do not point it at another project's database.
+
+The active Render service currently runs with `PROTOTYPE_AUTH_DISABLED=true` and `ENABLE_SIMULATED_SENSOR_FEED=true` in its Docker image. This is a public, no-login demonstration configuration: API and Socket.IO authentication/role checks are bypassed. Do not use it for real events, real attendee information, or operational deployments.
+
+The simulated sensor feed produces synthetic values; it is not connected to physical sensors. Keep this distinction visible in demos and screenshots.
+
+## Architecture
+
+- **Frontend:** React + Vite; the deployed dashboard bundle is served from `backend/public/`.
+- **Backend:** Node.js, Express, Socket.IO, and PostgreSQL via `pg`.
+- **Simulator:** `backend/simulator.js` sends synthetic zone readings to the backend.
+- **AI service:** Python/FastAPI under `ai-service/`, with scikit-learn/XGBoost model artifacts.
 - **Camera pipeline:** backend scripts for camera/sensor integration and YOLO-based person detection.
-- **Operations:** incidents, zone readings, panic reports, attendee reports, and responder workflows.
+- **Persistence:** incidents, zone readings, attendees, panic reports, AI predictions, users, attendee reports, and venue knowledge.
 
-## Requirements
+Redis is not used. The current backend broadcasts Socket.IO events from a single Node.js process. Multiple backend instances would need a shared Socket.IO adapter/event bus and shared state.
 
-- Node.js 18 or newer
+## Local development
+
+Requirements:
+- Node.js 18+
 - PostgreSQL
-- Python version compatible with `ai-service/requirements.txt` if deploying the AI service
+- Python compatible with `ai-service/requirements.txt` if running the AI service
 - Optional camera hardware/stream and model weights for camera-based counting
 
-Redis is not used; the backend broadcasts Socket.IO events directly from a single Node.js process. Docker Compose and Redis certificate files have been removed. The two remaining Dockerfiles are retained only for the existing Render services until the native services defined in `render.yaml` are deployed and verified. Do not delete these last two files before that migration, because the current Render services are still configured for Docker. After the native Node/Python services pass the smoke tests, switch traffic to them and then remove the legacy Dockerfiles. If you later run multiple backend instances, add a cross-instance event adapter or another shared event bus deliberately.
-
-## Run the backend locally
+Backend:
 
 ```bash
 cd backend
 npm install
 ```
 
-Create `backend/.env` from `backend/.env.example`, then set at least a valid `DATABASE_URL` and a strong `JWT_SECRET`. Replace the example usernames/passwords and admin key before exposing the app publicly.
-
-Start the API:
+Create `backend/.env` from `.env.example`. Configure `DATABASE_URL`, `DB_SSL` as appropriate for the provider, and strong unique credentials for all required roles. Do not commit real environment files or secrets.
 
 ```bash
 npm start
 ```
 
-The default port is `4000`. Open `http://localhost:4000`.
+The backend defaults to port 4000.
 
-## Run the simulator
-
-In a second terminal:
+Run the simulator separately during local development:
 
 ```bash
 cd backend
 npm run simulate
 ```
 
-The simulator posts synthetic readings for demonstrations. Clearly label simulated data and never present it as actual crowd observations.
-
-## Frontend development
+Frontend:
 
 ```bash
 cd frontend
@@ -58,48 +65,66 @@ npm install
 npm run dev
 ```
 
-Use the Vite URL printed in the terminal. The repository contains a prebuilt dashboard under `backend/public/`; rebuild and copy the frontend build there if you want the backend to serve updated frontend source.
+The backend serves the committed bundle in `backend/public/`. Rebuild/copy the frontend output there when deploying frontend source changes through the Docker backend.
 
-## Native Render deployment (without Docker or Redis)
+## Database setup
 
-A native Node.js Blueprint is provided in `render.yaml`; a separate native Python AI service has also been created on Render at `https://crowdpulse-ai-native.onrender.com`. Both use native runtimes and no Redis. The frontend is built during the backend service's build command.
+The CrowdPulse Supabase project is separate from other projects. Its initial schema is created by the SQL in `backend/db.js` during `initDb()`; the initial migration has also been applied to the currently provisioned project.
 
-**Migration warning:** the currently running Render services are still configured for Docker, and Render's in-place runtime setting cannot be changed by a repository commit. Apply `render.yaml` in the Render dashboard to create the native Node.js backend alongside the current backend. For `DATABASE_URL`, copy the connection string for the existing `crowdpulse-db` database (do not create a replacement database) and provide strong application passwords/keys. The native Python AI service is already created at `https://crowdpulse-ai-native.onrender.com`. Confirm `/api/health`, `/health`, `/flow-model/health`, and the AI flow-forecast smoke test before switching users over. Only then remove the two remaining legacy Dockerfiles and retire the old Docker services.
+For the deployed Render backend:
 
-GitHub Actions runs frontend build/type checks, backend syntax/unit tests, and AI model smoke tests on pushes and pull requests.
+1. Open the CrowdPulse Supabase project and use **Connect** to obtain a PostgreSQL **Session pooler** connection string.
+2. In the Render service environment, replace `DATABASE_URL` with that connection string. Do not put the connection string in Git, issues, logs, or chat.
+3. Set `DB_SSL=true`.
+4. Redeploy and verify `/api/health` reports `database: connected`.
+5. Send a test sensor reading and verify a corresponding row appears in `public.zone_readings`. Restart the backend and verify the latest reading is restored.
 
-## Deploy the Node.js app on Render
+The Supabase security advisor currently reports RLS disabled on all eight application tables. Do not expose the Supabase anon/publishable key to the browser while those tables are unprotected. The Node backend should connect with its server-side PostgreSQL connection string; never put database credentials in frontend code. Before using Supabase Data API access, enable RLS and design the required policies deliberately. Enabling RLS without policies will block Data API access for anon/authenticated roles.
 
-Use a **Web Service** with these settings:
+## Render deployment notes
 
-- **Root Directory:** `backend`
-- **Build Command:** `npm install`
-- **Start Command:** `npm start`
-- **Health check path:** `/api/health`
+The active Render backend service is Docker-based and auto-deploys from `main`. Its service settings are not controlled by a Git push to `render.yaml`; that file describes a separate native-service Blueprint and must not be applied blindly as a replacement for the active Docker service.
 
-Configure environment variables in Render, not in committed files. Set `DATABASE_URL` to your PostgreSQL connection string and provide strong values for `JWT_SECRET`, `ADMIN_PASSWORD`, `OPERATOR_PASSWORD`, `SENSOR_PASSWORD`, `ATTENDEE_PASSWORD`, and `ADMIN_KEY`. Set `GEMINI_API_KEY` only if you want the optional Gemini-powered feature.
+Current prototype image settings:
+- `PROTOTYPE_AUTH_DISABLED=true` (unsafe public demo mode)
+- `ENABLE_SIMULATED_SENSOR_FEED=true` (synthetic readings)
+- `BACKEND_URL` should point to the backend's local Render-assigned port if explicitly set; otherwise the simulator derives it from `PORT`.
 
-The backend calls PostgreSQL during startup, so the database must be reachable. The app serves the currently committed `backend/public/` bundle; frontend source changes do not automatically update that bundle unless you rebuild and copy it.
+The backend's `/api/health` endpoint checks PostgreSQL and returns HTTP 503 when the database is unavailable. However, the current prototype startup path can continue in in-memory fallback mode if PostgreSQL is unavailable. In-memory readings are lost on restart and must not be mistaken for persisted data.
 
-## Deploy the optional AI service
+The separate AI service has been observed starting and loading its models, but its public health and inference endpoints still require an end-to-end response check. A service marked LIVE is not proof that every endpoint or integration works.
 
-The Python service is separate from the Node.js backend. To deploy it on Render, create another Web Service with:
+## Verification
 
-- **Root Directory:** `ai-service`
-- **Runtime:** Python
-- **Build Command:** `pip install -r requirements.txt`
-- **Start Command:** `uvicorn app:app --host 0.0.0.0 --port $PORT`
+Backend checks:
 
-Set `AI_SERVICE_URL` on the Node.js service to the deployed AI service's base URL. If you do not deploy the AI service, the backend's local AI logic remains available, but requests requiring the separate flow-forecast service will not reach a remote model.
+```bash
+cd backend
+npm run check
+npm test
+npm run db:check
+```
 
-## Security and production notes
+Also verify:
+- `/api/health` reports database connectivity.
+- Sensor readings persist in PostgreSQL and survive a backend restart.
+- Socket.IO dashboard updates are received.
+- 70% caution and 90% critical thresholds trigger correctly.
+- AI flow forecast responds from the separate Python service.
+- Public QR/attendee reporting enforces rate limits and upload validation.
+- Database outages are visible and do not silently masquerade as persisted operation.
 
-- Never commit real `.env` files, API keys, JWT secrets, database credentials, or webhook tokens.
-- Use HTTPS, production-grade authentication/authorization, rate limiting, and strict CORS settings.
-- Configure PostgreSQL backups and review retention for attendee reports, incident logs, and uploaded media.
-- Validate and monitor camera/AI outputs; person counts and surge forecasts can be wrong.
-- The app's demo fallback credentials must be replaced before public deployment.
-- This prototype must not be used as the sole basis for emergency response or crowd-safety decisions without independent testing and operational safeguards.
+GitHub Actions runs frontend build/type checks, backend syntax/unit tests, and AI model smoke tests. Passing CI does not replace deployed end-to-end verification.
+
+## Security and production limitations
+
+- Never commit `.env` files, API keys, JWT secrets, database credentials, or webhook tokens.
+- Do not use the no-auth prototype image for real events. Restore JWT authentication, role checks, strict CORS, and appropriate rate limits before public operational use.
+- Do not expose Supabase publishable/anon access to tables while RLS is disabled.
+- Configure database backups and retention for attendee reports, incident records, and uploaded media.
+- Review privacy and consent before collecting location, contact details, audio, or images.
+- Validate camera/AI outputs independently. Person counts, injury classification, and crowd-surge forecasts can be wrong.
+- This prototype must not be the sole basis for emergency response or crowd-safety decisions.
 
 ## License
 
