@@ -46,7 +46,7 @@ jobs:
           node --check backend/simulator.js
           node --check backend/cctv-pipeline.js
           node --check backend/incident-privacy.js
-      - name: Run CCTV pipeline unit tests
+      - name: Run backend unit tests
         run: npm test
         working-directory: backend
 
