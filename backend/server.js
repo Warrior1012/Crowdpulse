@@ -14,24 +14,28 @@ const { assessZone } = require('./ai-engine');
 const { nearestCampForLocation, buildCameraInjurySummary, summarizeDetectionMetrics } = require('./cctv-pipeline');
 const { sanitizeIncidentForPersistence } = require('./incident-privacy');
 const SESSION_ID = process.env.SESSION_ID || 'demo-session';
+const PROTOTYPE_AUTH_DISABLED = process.env.PROTOTYPE_AUTH_DISABLED === 'true';
 const CAMP_LOCATIONS = [
   { id: 'camp-north', name: 'North Aid Camp', lat: 26.9136, lng: 75.7861 },
   { id: 'camp-south', name: 'South Aid Camp', lat: 26.9108, lng: 75.7890 },
   { id: 'camp-east', name: 'East Relief Point', lat: 26.9116, lng: 75.7898 },
 ];
 const JWT_SECRET = process.env.JWT_SECRET;
-if (!JWT_SECRET || Buffer.byteLength(JWT_SECRET, 'utf8') < 32) {
+if (!PROTOTYPE_AUTH_DISABLED && (!JWT_SECRET || Buffer.byteLength(JWT_SECRET, 'utf8') < 32)) {
   throw new Error('JWT_SECRET must be configured with at least 32 random bytes.');
 }
-const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS, process.env.NODE_ENV);
+const ALLOWED_ORIGINS = PROTOTYPE_AUTH_DISABLED
+  ? new Set()
+  : parseAllowedOrigins(process.env.ALLOWED_ORIGINS, process.env.NODE_ENV);
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '8h';
-db.validateAuthConfig();
+if (!PROTOTYPE_AUTH_DISABLED) db.validateAuthConfig();
 
 const app = express();
 app.set('trust proxy', 1);
 const corsOrigin = createCorsOriginHandler(ALLOWED_ORIGINS);
 const corsOptions = {
-  origin: corsOrigin,
+  // Prototype mode is intentionally public; normal authenticated mode keeps the strict allowlist.
+  origin: PROTOTYPE_AUTH_DISABLED ? true : corsOrigin,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
@@ -48,6 +52,10 @@ async function publishEvent(event, payload) {
   io.emit(event, payload);
 }
 io.use((socket, next) => {
+  if (PROTOTYPE_AUTH_DISABLED) {
+    socket.user = { username: 'prototype', role: 'admin', sessionId: SESSION_ID };
+    return next();
+  }
   const token = socket.handshake.auth?.token;
   if (!token) return next(new Error('JWT required'));
   try { socket.user = jwt.verify(token, JWT_SECRET); next(); }
@@ -113,6 +121,10 @@ function signToken(user) {
 }
 
 function requireAuth(req, res, next) {
+  if (PROTOTYPE_AUTH_DISABLED) {
+    req.user = { username: 'prototype', role: 'admin', sessionId: SESSION_ID };
+    return next();
+  }
   const header = req.get('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Bearer token required' });
@@ -126,6 +138,7 @@ function requireAuth(req, res, next) {
 
 function requireRole(...roles) {
   return (req, res, next) => {
+    if (PROTOTYPE_AUTH_DISABLED) return next();
     if (!req.user || !roles.includes(req.user.role)) return res.status(403).json({ error: 'Insufficient role permissions' });
     next();
   };
@@ -641,6 +654,7 @@ function applySensorReading(zoneId, count, source) {
 
 /* ---------------- REST API ---------------- */
 app.post('/api/auth/login', loginRateLimit, async (req, res) => {
+  if (PROTOTYPE_AUTH_DISABLED) return res.status(410).json({ error: 'Authentication is disabled in prototype mode.' });
   const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (!username || !password || username.length > 64 || Buffer.byteLength(password, 'utf8') > 72) {
@@ -1313,7 +1327,7 @@ app.post('/api/sync', requireAuth, requireRole('admin','operator'), (req, res) =
 async function start() {
   let databaseAvailable = false;
   try {
-    await db.initDb();
+    await db.initDb({ skipAuthSync: PROTOTYPE_AUTH_DISABLED });
     databaseAvailable = true;
   } catch (err) {
     console.warn('Database startup unavailable:', err.message);
