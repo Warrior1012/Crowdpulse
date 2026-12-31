@@ -14,7 +14,7 @@
 // so a surge produces a realistic rise-then-fall instead of a one-way
 // climb, and "resolved" events actually get a chance to fire.
 
-const BACKEND = process.env.BACKEND_URL || 'http://localhost:4000';
+const BACKEND = process.env.BACKEND_URL || `http://127.0.0.1:${process.env.PORT || 4000}`;
 const PROTOTYPE_AUTH_DISABLED = process.env.PROTOTYPE_AUTH_DISABLED === 'true';
 const { ZONES, ADJACENCY, CAMERA_ZONE_ID } = require('./config');
 
