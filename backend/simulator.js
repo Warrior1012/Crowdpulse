@@ -15,6 +15,7 @@
 // climb, and "resolved" events actually get a chance to fire.
 
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:4000';
+const PROTOTYPE_AUTH_DISABLED = process.env.PROTOTYPE_AUTH_DISABLED === 'true';
 const { ZONES, ADJACENCY, CAMERA_ZONE_ID } = require('./config');
 
 // The camera-test zone only ever gets real data from camera-sensor.py.
@@ -27,6 +28,10 @@ const SENSOR_PASSWORD = process.env.SENSOR_PASSWORD || 'crowdpulse-sensor';
 let token = null;
 
 async function authenticate() {
+  if (PROTOTYPE_AUTH_DISABLED) {
+    token = null;
+    return;
+  }
   const res = await fetch(`${BACKEND}/api/auth/login`, {
     method:'POST', headers:{'Content-Type':'application/json'},
     body:JSON.stringify({username:SENSOR_USERNAME,password:SENSOR_PASSWORD}),
@@ -110,7 +115,7 @@ async function pingZone(zone) {
   const count = zoneCounts[zone.id];
 
   try {
-    if (!token) await authenticate();
+    if (!token && !PROTOTYPE_AUTH_DISABLED) await authenticate();
     const res = await fetch(`${BACKEND}/api/sensor-ping`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },

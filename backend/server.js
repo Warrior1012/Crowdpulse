@@ -4,6 +4,7 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
+const { spawn } = require('child_process');
 const cors = require('cors');
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
@@ -1359,6 +1360,22 @@ async function start() {
 
     server.listen(port, '0.0.0.0', () => {
       console.log(`CrowdPulse backend listening on 0.0.0.0:${port} | PostgreSQL ${databaseAvailable ? 'connected' : 'unavailable (in-memory fallback)'} | session=${SESSION_ID}`);
+      if (process.env.ENABLE_SIMULATED_SENSOR_FEED === 'true') {
+        const simulator = spawn(process.execPath, [path.join(__dirname, 'simulator.js')], {
+          cwd: __dirname,
+          env: process.env,
+          stdio: 'inherit',
+        });
+        simulator.on('error', err => console.error('Failed to start simulated sensor feed:', err.message));
+        simulator.on('exit', (code, signal) => console.warn(`Simulated sensor feed stopped (code=${code}, signal=${signal || 'none'}).`));
+        const stop = () => {
+          if (simulator && !simulator.killed) simulator.kill('SIGTERM');
+          server.close(() => process.exit(0));
+        };
+        process.once('SIGTERM', stop);
+        process.once('SIGINT', stop);
+        console.log('Simulated sensor feed process started. Readings are synthetic, not physical sensor data.');
+      }
     });
   }
 
