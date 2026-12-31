@@ -98,7 +98,7 @@ function validateAuthConfig() {
   getConfiguredAuthUsers();
 }
 
-async function initDb(){
+async function initDb({ skipAuthSync = false } = {}){
   await pool.query('SELECT 1');
   await pool.query(`
 CREATE TABLE IF NOT EXISTS incidents(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,type TEXT NOT NULL,zone_id TEXT,zone_name TEXT,message TEXT NOT NULL,payload JSONB NOT NULL DEFAULT '{}'::jsonb,ts TIMESTAMPTZ NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
@@ -128,7 +128,7 @@ CREATE INDEX IF NOT EXISTS venue_knowledge_tags_idx ON venue_knowledge USING GIN
     await pool.query(`INSERT INTO venue_knowledge(title,content,tags) SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM venue_knowledge WHERE title=$1)`, [title, content, tags]);
   }
 
-  await synchronizeConfiguredAuthUsers();
+  if (!skipAuthSync) await synchronizeConfiguredAuthUsers();
 }
 async function health(){const r=await pool.query('SELECT NOW() AS now');return {ok:true,now:r.rows[0].now};}
 async function insertIncident(i,s){await pool.query(`INSERT INTO incidents(id,session_id,type,zone_id,zone_name,message,payload,ts) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8) ON CONFLICT(id) DO NOTHING`,[i.id,s,i.type||'unknown',i.zoneId||null,i.zoneName||null,i.message||'',JSON.stringify(i),i.ts||new Date().toISOString()]);}
