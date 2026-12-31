@@ -20,6 +20,13 @@ Include, where possible:
 
 Please avoid including real credentials, personal information, attendee data, or production database contents in a report. Redact sensitive values from logs and screenshots.
 
+## Authentication and deployment configuration
+
+- Set `DATABASE_URL`, `JWT_SECRET` (at least 32 random bytes), `ADMIN_USERNAME`, `ADMIN_PASSWORD` (at least 12 characters), and exact `ALLOWED_ORIGINS` values before starting the backend.
+- The configured administrator password is synchronized to PostgreSQL at startup using bcrypt. Changing `ADMIN_PASSWORD` and restarting the service replaces the stored hash for that account. Optional operator, sensor, and attendee accounts are provisioned only when both corresponding environment values are set.
+- Existing SHA-256 password hashes are accepted only to verify a successful legacy login, then immediately re-hashed with bcrypt. There is no in-memory or hardcoded credential fallback.
+- Login attempts are rate-limited by client IP. API and Socket.IO CORS both use the same explicit origin allowlist.
+
 ## Runtime incident data and attendee privacy
 
 The backend writes incident events to `backend/data/incidents.log.jsonl`. The current persistence path stores a summary for attendee incident reports and strips raw camera image/audio data and transcripts from camera-event logs. The separate `attendee_reports` database table still stores full report details and media for dashboard workflows. Older log files and database incident rows created before this redaction may still contain attendee names, contact details, coordinates, free-text descriptions or transcripts, and uploaded data URLs.

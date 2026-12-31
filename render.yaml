@@ -23,22 +23,22 @@ services:
       - key: SESSION_ID
         value: demo-session
       - key: ADMIN_USERNAME
-        value: admin
+        sync: false
       - key: ADMIN_PASSWORD
         sync: false
       - key: OPERATOR_USERNAME
-        value: operator
+        sync: false
       - key: OPERATOR_PASSWORD
         sync: false
       - key: SENSOR_USERNAME
-        value: sensor
+        sync: false
       - key: SENSOR_PASSWORD
         sync: false
       - key: ATTENDEE_USERNAME
-        value: attendee
+        sync: false
       - key: ATTENDEE_PASSWORD
         sync: false
-      - key: ADMIN_KEY
+      - key: ALLOWED_ORIGINS
         sync: false
       - key: GEMINI_API_KEY
         sync: false

@@ -7,7 +7,8 @@ const fs = require('fs');
 const cors = require('cors');
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
-const { VENUE_CENTER, ZONES, RESPONDERS, ADJACENCY, ADMIN_KEY, THRESHOLDS } = require('./config');
+const { VENUE_CENTER, ZONES, RESPONDERS, ADJACENCY, THRESHOLDS } = require('./config');
+const { parseAllowedOrigins, createCorsOriginHandler, createIpRateLimiter, verifyPassword, hashPassword } = require('./auth-security');
 const db = require('./db');
 const { assessZone } = require('./ai-engine');
 const { nearestCampForLocation, buildCameraInjurySummary, summarizeDetectionMetrics } = require('./cctv-pipeline');
@@ -18,23 +19,30 @@ const CAMP_LOCATIONS = [
   { id: 'camp-south', name: 'South Aid Camp', lat: 26.9108, lng: 75.7890 },
   { id: 'camp-east', name: 'East Relief Point', lat: 26.9116, lng: 75.7898 },
 ];
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-change-this-jwt-secret';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET || Buffer.byteLength(JWT_SECRET, 'utf8') < 32) {
+  throw new Error('JWT_SECRET must be configured with at least 32 random bytes.');
+}
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS, process.env.NODE_ENV);
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '8h';
-const AUTH_USERS = [
-  { username: process.env.ADMIN_USERNAME || 'admin', password: process.env.ADMIN_PASSWORD || 'crowdpulse-admin', role: 'admin' },
-  { username: process.env.OPERATOR_USERNAME || 'operator', password: process.env.OPERATOR_PASSWORD || 'crowdpulse-operator', role: 'operator' },
-  { username: process.env.SENSOR_USERNAME || 'sensor', password: process.env.SENSOR_PASSWORD || 'crowdpulse-sensor', role: 'sensor' },
-  { username: process.env.ATTENDEE_USERNAME || 'attendee', password: process.env.ATTENDEE_PASSWORD || 'crowdpulse-attendee', role: 'attendee' },
-];
+db.validateAuthConfig();
 
 const app = express();
-app.use(cors());
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.set('trust proxy', 1);
+const corsOrigin = createCorsOriginHandler(ALLOWED_ORIGINS);
+const corsOptions = {
+  origin: corsOrigin,
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+};
+app.use(cors(corsOptions));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
+const io = new Server(server, { cors: corsOptions });
 
 async function publishEvent(event, payload) {
   io.emit(event, payload);
@@ -98,17 +106,10 @@ function rateLimit(maxRequests, windowMs) {
     next();
   };
 }
+const loginRateLimit = createIpRateLimiter(5, 15 * 60 * 1000);
+
 function signToken(user) {
   return jwt.sign({ sub: user.username, username: user.username, role: user.role, sessionId: SESSION_ID }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
-}
-
-function authUsersFromEnv() {
-  return [
-    { username: process.env.ADMIN_USERNAME || 'admin', password: process.env.ADMIN_PASSWORD || 'crowdpulse-admin', role: 'admin' },
-    { username: process.env.OPERATOR_USERNAME || 'operator', password: process.env.OPERATOR_PASSWORD || 'crowdpulse-operator', role: 'operator' },
-    { username: process.env.SENSOR_USERNAME || 'sensor', password: process.env.SENSOR_PASSWORD || 'crowdpulse-sensor', role: 'sensor' },
-    { username: process.env.ATTENDEE_USERNAME || 'attendee', password: process.env.ATTENDEE_PASSWORD || 'crowdpulse-attendee', role: 'attendee' },
-  ];
 }
 
 function requireAuth(req, res, next) {
@@ -130,13 +131,12 @@ function requireRole(...roles) {
   };
 }
 
-function requireAdminKey(req, res, next) {
-  // Backwards-compatible demo gate for existing integrations. JWT is the preferred dashboard auth.
-  const key = req.get('x-admin-key');
-  if (key === ADMIN_KEY) return next();
+function requireAdmin(req, res, next) {
   return requireAuth(req, res, () => {
-    if (!['admin', 'operator'].includes(req.user.role)) return res.status(403).json({ error: 'Admin/operator role required' });
-    next();
+    if (!['admin', 'operator'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Admin/operator role required' });
+    }
+    return next();
   });
 }
 
@@ -640,23 +640,33 @@ function applySensorReading(zoneId, count, source) {
 }
 
 /* ---------------- REST API ---------------- */
-app.post('/api/auth/login', async (req, res) => {
-  const { username, password } = req.body || {};
-  let dbUser = null;
-  if (username && password) {
-    try {
-      dbUser = await db.getUserByUsername(username);
-    } catch (err) {
-      // A temporary database outage must not crash the whole web service.
-      console.warn('Login database lookup failed; checking configured demo users:', err.message);
-    }
+app.post('/api/auth/login', loginRateLimit, async (req, res) => {
+  const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!username || !password || username.length > 64 || password.length > 72) {
+    return res.status(400).json({ error: 'A valid username and password are required.' });
   }
-  const user = dbUser && dbUser.password_hash === require('crypto').createHash('sha256').update(String(password || '')).digest('hex')
-    ? { username: dbUser.username, role: dbUser.role, password: String(password) }
-    : AUTH_USERS.find(u => u.username === username && u.password === password);
-  if (!user) return res.status(401).json({ error: 'Invalid username or password' });
-  const token = signToken(user);
-  res.json({ token, expiresIn: JWT_EXPIRES_IN, user: { username: user.username, role: user.role } });
+
+  try {
+    const dbUser = await db.getUserByUsername(username);
+    if (!dbUser) return res.status(401).json({ error: 'Invalid username or password' });
+
+    const verification = await verifyPassword(password, dbUser.password_hash);
+    if (!verification.valid) return res.status(401).json({ error: 'Invalid username or password' });
+
+    // Upgrade old SHA-256 rows after a successful login. Environment-managed
+    // account rotations are applied during db.initDb() before the server listens.
+    if (verification.needsRehash) {
+      await db.updateUserPasswordHash(dbUser.id, await hashPassword(password));
+    }
+
+    const user = { username: dbUser.username, role: dbUser.role };
+    const token = signToken(user);
+    return res.json({ token, expiresIn: JWT_EXPIRES_IN, user });
+  } catch (err) {
+    console.error('Authentication store unavailable:', err.message);
+    return res.status(503).json({ error: 'Authentication service is temporarily unavailable.' });
+  }
 });
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
@@ -1077,13 +1087,13 @@ app.post('/api/camera/injury-detect', requireAuth, requireRole('admin','operator
   }
 });
 
-/* ---- Demo-control endpoints (require x-admin-key, see config.js) ----
+/* ---- Demo-control endpoints (JWT admin/operator access required) ----
    These exist so you can drive a live demo from the dashboard's "Demo
    controls" panel instead of typing curl commands on stage. They feed the
    exact same detection pipeline as real data would. Nothing about the
    alert/dispatch logic is bypassed, only the input is synthetic. */
 
-app.post('/api/simulate-critical', requireAdminKey, (req, res) => {
+app.post('/api/simulate-critical', requireAdmin, (req, res) => {
   const { zoneId } = req.body;
   const zone = ZONES.find(z => z.id === zoneId);
   if (!zone) return res.status(400).json({ error: 'invalid zoneId' });
@@ -1091,7 +1101,7 @@ app.post('/api/simulate-critical', requireAdminKey, (req, res) => {
   res.json({ ok: true, result });
 });
 
-app.post('/api/simulate-casualty', requireAdminKey, async (req, res) => {
+app.post('/api/simulate-casualty', requireAdmin, async (req, res) => {
   const { severity = 'random', zoneId } = req.body || {};
   const eligibleZones = ZONES.filter(z => z.id !== 'G');
   const selectedZone = zoneId ? ZONES.find(z => z.id === zoneId) : randomChoice(eligibleZones);
@@ -1147,7 +1157,7 @@ app.post('/api/simulate-casualty', requireAdminKey, async (req, res) => {
   res.json({ ok: true, casualty: marker, assessment: report });
 });
 
-app.post('/api/simulate-flow-surge', requireAdminKey, (req, res) => {
+app.post('/api/simulate-flow-surge', requireAdmin, (req, res) => {
   const { fromZoneId, toZoneId } = req.body;
   const fromZone = ZONES.find(z => z.id === fromZoneId);
   const toZone = ZONES.find(z => z.id === toZoneId);
@@ -1158,7 +1168,7 @@ app.post('/api/simulate-flow-surge', requireAdminKey, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/simulate-panic-burst', requireAdminKey, (req, res) => {
+app.post('/api/simulate-panic-burst', requireAdmin, (req, res) => {
   const { zoneId, count } = req.body;
   const zone = ZONES.find(z => z.id === zoneId);
   if (!zone) return res.status(400).json({ error: 'invalid zoneId' });
@@ -1181,7 +1191,7 @@ app.post('/api/simulate-panic-burst', requireAdminKey, (req, res) => {
 // you can run the demo again for the next judge without a server bounce
 // (which would also stop the simulator's polling loop resyncing). Does
 // not clear the on-disk incident log, only in-memory/session state.
-app.post('/api/reset-demo', requireAdminKey, async (req, res) => {
+app.post('/api/reset-demo', requireAdmin, async (req, res) => {
   ZONES.forEach(z => {
     zoneState[z.id].count = Math.round(z.cap * 0.35);
     zoneState[z.id].status = 'safe';

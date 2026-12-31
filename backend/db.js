@@ -1,10 +1,98 @@
 const { Pool } = require('pg');
-const crypto = require('crypto');
-const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://crowdpulse:crowdpulse@localhost:5432/crowdpulse';
+const { hashPassword, verifyPassword } = require('./auth-security');
+
+const DATABASE_URL = process.env.DATABASE_URL;
+if (!DATABASE_URL) {
+  throw new Error('DATABASE_URL must be configured; no default database credentials are provided.');
+}
 const pool = new Pool({ connectionString: DATABASE_URL, max: Number(process.env.DB_POOL_MAX || 10), idleTimeoutMillis: 30000, connectionTimeoutMillis: 5000, ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined });
 
-function hashPassword(password) {
-  return crypto.createHash('sha256').update(String(password || '')).digest('hex');
+function getConfiguredAuthUsers(env = process.env) {
+  const definitions = [
+    { prefix: 'ADMIN', role: 'admin', required: true },
+    { prefix: 'OPERATOR', role: 'operator', required: false },
+    { prefix: 'SENSOR', role: 'sensor', required: false },
+    { prefix: 'ATTENDEE', role: 'attendee', required: false },
+  ];
+  const users = [];
+  const usernames = new Set();
+
+  for (const definition of definitions) {
+    const usernameValue = env[`${definition.prefix}_USERNAME`];
+    const passwordValue = env[`${definition.prefix}_PASSWORD`];
+    const username = typeof usernameValue === 'string' ? usernameValue.trim() : '';
+    const password = typeof passwordValue === 'string' ? passwordValue : '';
+
+    if (!username && !password) {
+      if (definition.required) {
+        throw new Error('ADMIN_USERNAME and ADMIN_PASSWORD must both be configured.');
+      }
+      continue;
+    }
+    if (!username || !password) {
+      throw new Error(`${definition.prefix}_USERNAME and ${definition.prefix}_PASSWORD must both be configured.`);
+    }
+    if (username.length < 3 || username.length > 64) {
+      throw new Error(`${definition.prefix}_USERNAME must be between 3 and 64 characters.`);
+    }
+    if (password.length < 12 || Buffer.byteLength(password, 'utf8') > 72) {
+      throw new Error(`${definition.prefix}_PASSWORD must be 12-72 bytes long.`);
+    }
+    if (usernames.has(username)) {
+      throw new Error('Configured authentication usernames must be unique.');
+    }
+    usernames.add(username);
+    users.push({ username, password, role: definition.role });
+  }
+  return users;
+}
+
+async function synchronizeConfiguredAuthUsers() {
+  const configuredUsers = getConfiguredAuthUsers();
+
+  for (const user of configuredUsers) {
+    const byUsername = await pool.query(
+      'SELECT id, username, password_hash, role FROM users WHERE username = $1 LIMIT 1',
+      [user.username]
+    );
+    let existing = byUsername.rows[0] || null;
+
+    // If the configured username changed, rotate the existing account for that
+    // role instead of leaving its old username/password active in the database.
+    if (!existing) {
+      const byRole = await pool.query(
+        'SELECT id, username, password_hash, role FROM users WHERE role = $1 ORDER BY id LIMIT 1',
+        [user.role]
+      );
+      existing = byRole.rows[0] || null;
+    }
+
+    if (existing) {
+      const verification = await verifyPassword(user.password, existing.password_hash);
+      if (
+        existing.username !== user.username ||
+        existing.role !== user.role ||
+        !verification.valid ||
+        verification.needsRehash
+      ) {
+        const passwordHash = await hashPassword(user.password);
+        await pool.query(
+          'UPDATE users SET username = $1, password_hash = $2, role = $3 WHERE id = $4',
+          [user.username, passwordHash, user.role, existing.id]
+        );
+      }
+    } else {
+      const passwordHash = await hashPassword(user.password);
+      await pool.query(
+        'INSERT INTO users(username, password_hash, role) VALUES($1, $2, $3)',
+        [user.username, passwordHash, user.role]
+      );
+    }
+  }
+}
+
+function validateAuthConfig() {
+  getConfiguredAuthUsers();
 }
 
 async function initDb(){
@@ -37,15 +125,7 @@ CREATE INDEX IF NOT EXISTS venue_knowledge_tags_idx ON venue_knowledge USING GIN
     await pool.query(`INSERT INTO venue_knowledge(title,content,tags) SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM venue_knowledge WHERE title=$1)`, [title, content, tags]);
   }
 
-  const defaultUsers = [
-    { username: process.env.ADMIN_USERNAME || 'admin', password: process.env.ADMIN_PASSWORD || 'crowdpulse-admin', role: 'admin' },
-    { username: process.env.OPERATOR_USERNAME || 'operator', password: process.env.OPERATOR_PASSWORD || 'crowdpulse-operator', role: 'operator' },
-    { username: process.env.SENSOR_USERNAME || 'sensor', password: process.env.SENSOR_PASSWORD || 'crowdpulse-sensor', role: 'sensor' },
-    { username: process.env.ATTENDEE_USERNAME || 'attendee', password: process.env.ATTENDEE_PASSWORD || 'crowdpulse-attendee', role: 'attendee' },
-  ];
-  for (const user of defaultUsers) {
-    await pool.query(`INSERT INTO users(username,password_hash,role) SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM users WHERE username=$1)`, [user.username, hashPassword(user.password), user.role]);
-  }
+  await synchronizeConfiguredAuthUsers();
 }
 async function health(){const r=await pool.query('SELECT NOW() AS now');return {ok:true,now:r.rows[0].now};}
 async function insertIncident(i,s){await pool.query(`INSERT INTO incidents(id,session_id,type,zone_id,zone_name,message,payload,ts) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8) ON CONFLICT(id) DO NOTHING`,[i.id,s,i.type||'unknown',i.zoneId||null,i.zoneName||null,i.message||'',JSON.stringify(i),i.ts||new Date().toISOString()]);}
@@ -58,7 +138,13 @@ async function upsertAttendee({clientId,lat,lng,zoneId,ts}){await pool.query(`IN
 async function insertPanicReport({sessionId,clientId,zoneId,lat,lng,ts}){await pool.query(`INSERT INTO panic_reports(session_id,client_id,zone_id,lat,lng,ts) VALUES($1,$2,$3,$4,$5,$6)`,[sessionId,clientId,zoneId||null,lat,lng,ts||new Date().toISOString()]);}
 async function insertAiPrediction(p,s){const ts = p?.ts || new Date().toISOString(); await pool.query(`INSERT INTO ai_predictions(session_id,zone_id,risk,risk_level,model_source,model_version,confidence,anomaly_score,features,copilot,ts) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11)`,[s,p.zoneId,p.risk,p.riskLevel,p.model?.source||'local',p.model?.name||null,p.model?.confidence||null,p.model?.anomalyScore||null,JSON.stringify(p.features||{}),JSON.stringify(p.copilot||{}),ts]);}
 async function loadLatestAiPredictions(s){const r=await pool.query(`SELECT DISTINCT ON(zone_id) * FROM ai_predictions WHERE session_id=$1 ORDER BY zone_id,ts DESC`,[s]);return r.rows;}
-async function getUserByUsername(username){ const r=await pool.query('SELECT * FROM users WHERE username=$1 LIMIT 1',[username]); return r.rows[0] || null; }
+async function getUserByUsername(username) {
+  const result = await pool.query('SELECT * FROM users WHERE username = $1 LIMIT 1', [username]);
+  return result.rows[0] || null;
+}
+async function updateUserPasswordHash(userId, passwordHash) {
+  await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, userId]);
+}
 async function insertAttendeeReport(report){ await pool.query(`INSERT INTO attendee_reports(id,session_id,reporter_name,reporter_role,contact,latitude,longitude,zone_id,zone_name,description,transcript,voice_language,image_data_url,audio_data_url,image_name,audio_name,assessment,timestamp) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18) ON CONFLICT(id) DO NOTHING`, [report.id, report.sessionId || 'demo-session', report.reporterName || 'Attendee', report.reporterRole || 'attendee', report.contact || null, report.latitude, report.longitude, report.zoneId || null, report.zoneName || null, report.description || '', report.transcript || '', report.voiceLanguage || 'en-IN', report.imageDataUrl || null, report.audioDataUrl || null, report.imageName || null, report.audioName || null, JSON.stringify(report.assessment || {}), report.timestamp || new Date().toISOString()]); }
 async function listAttendeeReports(limit=20){ const r=await pool.query(`SELECT * FROM attendee_reports ORDER BY timestamp DESC LIMIT $1`, [limit]); return r.rows; }
 async function searchVenueKnowledge(query, limit=4){const terms=String(query||'').toLowerCase().split(/[^a-z0-9]+/).filter(t=>t.length>2).slice(0,12); if(!terms.length) return [];
@@ -67,4 +153,4 @@ async function searchVenueKnowledge(query, limit=4){const terms=String(query||''
   return r.rows;
 }
 async function clearSession(s){await pool.query('DELETE FROM incidents WHERE session_id=$1',[s]);await pool.query('DELETE FROM zone_readings WHERE session_id=$1',[s]);await pool.query('DELETE FROM panic_reports WHERE session_id=$1',[s]);await pool.query('DELETE FROM ai_predictions WHERE session_id=$1',[s]);}
-module.exports={initDb,health,insertIncident,insertZoneReading,loadLatestZoneReadings,loadRecentZoneReadings,loadIncidents,loadZonePanicCount,upsertAttendee,insertPanicReport,insertAiPrediction,loadLatestAiPredictions,getUserByUsername,insertAttendeeReport,listAttendeeReports,searchVenueKnowledge,clearSession};
+module.exports={initDb,validateAuthConfig,health,insertIncident,insertZoneReading,loadLatestZoneReadings,loadRecentZoneReadings,loadIncidents,loadZonePanicCount,upsertAttendee,insertPanicReport,insertAiPrediction,loadLatestAiPredictions,getUserByUsername,updateUserPasswordHash,insertAttendeeReport,listAttendeeReports,searchVenueKnowledge,clearSession};

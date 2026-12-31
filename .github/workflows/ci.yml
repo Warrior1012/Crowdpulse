@@ -46,6 +46,7 @@ jobs:
           node --check backend/simulator.js
           node --check backend/cctv-pipeline.js
           node --check backend/incident-privacy.js
+          node --check backend/auth-security.js
       - name: Run backend unit tests
         run: npm test
         working-directory: backend

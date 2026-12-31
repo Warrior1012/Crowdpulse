@@ -4,8 +4,8 @@ import { Activity, LockKeyhole } from 'lucide-react';
 import { login } from '../api';
 
 export default function LoginScreen({ onLogin }: { onLogin: () => void }) {
-  const [username,setUsername] = useState('admin');
-  const [password,setPassword] = useState('crowdpulse-admin');
+  const [username,setUsername] = useState('');
+  const [password,setPassword] = useState('');
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
   async function submit(e: FormEvent) {
@@ -22,7 +22,6 @@ export default function LoginScreen({ onLogin }: { onLogin: () => void }) {
       <label className="mt-3 block text-xs text-cp-muted">Password<div className="relative"><LockKeyhole size={15} className="absolute left-3 top-2.5 text-cp-dim"/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} className="mt-1 w-full rounded border border-cp-border bg-black/20 py-2 pl-9 pr-3 text-sm outline-none focus:border-cp-signal" autoComplete="current-password"/></div></label>
       {error && <div className="mt-3 rounded border border-red-900 bg-red-950/40 px-3 py-2 text-xs text-red-200">{error}</div>}
       <button disabled={busy} className="mt-5 w-full rounded bg-cp-signal px-3 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">{busy?'Authenticating…':'Sign in'}</button>
-      <div className="mt-4 text-[10px] text-cp-dim">Demo default: admin / crowdpulse-admin</div>
     </motion.form>
   </div>;
 }

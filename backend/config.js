@@ -43,9 +43,6 @@ const ADJACENCY = {
   G: [],
 };
 
-// Demo-only admin gate for trigger/sync endpoints.
-const ADMIN_KEY = process.env.ADMIN_KEY || 'demo-admin-key';
-
 // ---- Tunable thresholds ----
 
 const THRESHOLDS = {
@@ -63,7 +60,6 @@ module.exports = {
   ZONES,
   RESPONDERS,
   ADJACENCY,
-  ADMIN_KEY,
   THRESHOLDS,
   CAMERA_ZONE_ID
 };

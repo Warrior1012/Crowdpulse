@@ -13,7 +13,7 @@ Thanks for helping improve CrowdPulse. The project is a prototype for crowd moni
 
 ### Backend
 
-- Use Node.js 18 or newer and PostgreSQL.
+- Use Node.js 18 or newer and PostgreSQL. Configure `DATABASE_URL`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ALLOWED_ORIGINS` from a private local environment file before starting the backend. Never commit that file.
 - Install dependencies from `backend/` with `npm install`.
 - Copy `backend/.env.example` to `backend/.env` and configure local credentials.
 - Start the API with `npm start`.
@@ -46,7 +46,7 @@ GitHub Actions runs the repository's frontend, backend, and AI-service checks on
 
 - Clearly identify simulator output as synthetic; never label it as a live observation.
 - Treat camera counts and AI predictions as fallible estimates, not as the sole basis for emergency decisions.
-- Keep credentials in deployment environment variables, not source control.
+- Keep credentials in deployment environment variables, not source control. The backend requires an administrator username/password, a 32-byte-or-longer JWT secret, a database URL, and explicit CORS origins at startup. Password changes in the configured account environment variables are synchronized to PostgreSQL as bcrypt hashes on startup.
 - Treat `backend/data/incidents.log.jsonl` and database attendee/report records as sensitive runtime data. Historical logs may contain personal information, location coordinates, transcripts, and uploaded media. The dedicated `attendee_reports` table continues to hold full report details for dashboard workflows. Keep runtime records out of Git and redact them before sharing diagnostics.
 - Do not remove the remaining legacy Dockerfiles or retire existing services until the native deployment has been smoke-tested and traffic has been deliberately migrated.
 - Do not replace or recreate the existing PostgreSQL database as part of routine deployment work.
