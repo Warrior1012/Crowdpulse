@@ -8,6 +8,9 @@ RUN npm run build
 FROM node:20-alpine
 WORKDIR /app/backend
 ENV NODE_ENV=production
+# Prototype deployments intentionally expose dashboard and API routes without login.
+# Set PROTOTYPE_AUTH_DISABLED=false and provide auth secrets to restore JWT protection.
+ENV PROTOTYPE_AUTH_DISABLED=true
 COPY backend/package*.json ./
 RUN npm install --omit=dev --package-lock=false
 COPY backend/ ./
