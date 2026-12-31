@@ -56,6 +56,9 @@ async function synchronizeConfiguredAuthUsers() {
       [user.username]
     );
     let existing = byUsername.rows[0] || null;
+    if (existing && existing.role !== user.role) {
+      throw new Error(`Configured username "${user.username}" is already assigned to another role.`);
+    }
 
     // If the configured username changed, rotate the existing account for that
     // role instead of leaving its old username/password active in the database.
