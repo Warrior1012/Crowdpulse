@@ -11,6 +11,8 @@ ENV NODE_ENV=production
 # Prototype deployments intentionally expose dashboard and API routes without login.
 # Set PROTOTYPE_AUTH_DISABLED=false and provide auth secrets to restore JWT protection.
 ENV PROTOTYPE_AUTH_DISABLED=true
+# Start the synthetic sensor stream alongside the API for prototype demos.
+ENV ENABLE_SIMULATED_SENSOR_FEED=true
 COPY backend/package*.json ./
 RUN npm install --omit=dev --package-lock=false
 COPY backend/ ./
