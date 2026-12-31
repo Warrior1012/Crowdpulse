@@ -134,7 +134,22 @@ def _anomaly_from_decision(decision):
 
 @app.get('/health')
 def health():
-    return {'ok': True, 'model': SURGE_VERSION if SURGE_MODEL else 'unavailable', 'anomalyModelLoaded': ANOM_MODEL is not None, 'version': '2.1.0'}
+    return {
+        'ok': True,
+        'model': SURGE_VERSION if SURGE_MODEL else 'unavailable',
+        'surgeModelLoaded': SURGE_MODEL is not None,
+        'anomalyModelLoaded': ANOM_MODEL is not None,
+        'flowModelLoaded': FLOW_MODEL is not None if 'FLOW_MODEL' in globals() else False,
+        'version': '2.1.0',
+    }
+
+
+@app.get('/')
+def root_health():
+    # Render and uptime monitors commonly probe the service root. Keep this
+    # endpoint lightweight and report model availability without exposing
+    # filesystem paths, environment variables, or credentials.
+    return health()
 
 @app.post('/predict')
 def predict(payload: dict = Body(...)):
