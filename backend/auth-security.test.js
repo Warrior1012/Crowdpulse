@@ -1,7 +1,6 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const {
   hashPassword,
   verifyPassword,
@@ -19,9 +18,10 @@ async function run() {
   assert.deepEqual(await verifyPassword('😀'.repeat(19), hash), { valid: false, needsRehash: false });
   await assert.rejects(() => hashPassword('😀'.repeat(19)), /72 UTF-8 bytes/);
 
-  const legacyHash = crypto.createHash('sha256').update(password).digest('hex');
-  assert.deepEqual(await verifyPassword(password, legacyHash), { valid: true, needsRehash: true });
-  assert.deepEqual(await verifyPassword('wrong-password', legacyHash), { valid: false, needsRehash: false });
+  // Legacy SHA-256 hashes are intentionally rejected; startup provisioning
+  // replaces configured database accounts with bcrypt hashes before login.
+  const legacyHash = 'a'.repeat(64);
+  assert.deepEqual(await verifyPassword(password, legacyHash), { valid: false, needsRehash: false });
 
   const origins = parseAllowedOrigins('https://console.example.com,https://staff.example.com', 'production');
   assert.equal(origins.has('https://console.example.com'), true);

@@ -1,10 +1,8 @@
 'use strict';
 
-const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 
 const BCRYPT_ROUNDS = 12;
-const LEGACY_SHA256_RE = /^[a-f0-9]{64}$/i;
 const BCRYPT_RE = /^\$2[aby]\$\d{2}\$/;
 
 async function hashPassword(password) {
@@ -18,32 +16,24 @@ async function hashPassword(password) {
 }
 
 /**
- * Verifies bcrypt hashes and temporarily supports the old SHA-256 format.
- * A successful legacy verification must be followed by a bcrypt re-hash.
+ * Verify bcrypt hashes only. SHA-256 database hashes from the prototype are
+ * replaced with environment-configured bcrypt hashes during database startup;
+ * they are deliberately never accepted as login credentials.
  */
 async function verifyPassword(password, storedHash) {
-  if (typeof password !== 'string' || typeof storedHash !== 'string') {
+  if (
+    typeof password !== 'string' ||
+    typeof storedHash !== 'string' ||
+    Buffer.byteLength(password, 'utf8') > 72 ||
+    !BCRYPT_RE.test(storedHash)
+  ) {
     return { valid: false, needsRehash: false };
   }
 
-  if (BCRYPT_RE.test(storedHash)) {
-    if (Buffer.byteLength(password, 'utf8') > 72) {
-      return { valid: false, needsRehash: false };
-    }
-    return {
-      valid: await bcrypt.compare(password, storedHash),
-      needsRehash: false,
-    };
-  }
-
-  if (!LEGACY_SHA256_RE.test(storedHash)) {
-    return { valid: false, needsRehash: false };
-  }
-
-  const candidate = crypto.createHash('sha256').update(password, 'utf8').digest();
-  const stored = Buffer.from(storedHash, 'hex');
-  const valid = stored.length === candidate.length && crypto.timingSafeEqual(candidate, stored);
-  return { valid, needsRehash: valid };
+  return {
+    valid: await bcrypt.compare(password, storedHash),
+    needsRehash: false,
+  };
 }
 
 function parseAllowedOrigins(rawValue, nodeEnv = process.env.NODE_ENV) {

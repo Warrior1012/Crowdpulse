@@ -10,9 +10,9 @@ const pool = new Pool({ connectionString: DATABASE_URL, max: Number(process.env.
 function getConfiguredAuthUsers(env = process.env) {
   const definitions = [
     { prefix: 'ADMIN', role: 'admin', required: true },
-    { prefix: 'OPERATOR', role: 'operator', required: false },
-    { prefix: 'SENSOR', role: 'sensor', required: false },
-    { prefix: 'ATTENDEE', role: 'attendee', required: false },
+    { prefix: 'OPERATOR', role: 'operator', required: true },
+    { prefix: 'SENSOR', role: 'sensor', required: true },
+    { prefix: 'ATTENDEE', role: 'attendee', required: true },
   ];
   const users = [];
   const usernames = new Set();
