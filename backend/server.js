@@ -11,6 +11,7 @@ const { VENUE_CENTER, ZONES, RESPONDERS, ADJACENCY, ADMIN_KEY, THRESHOLDS } = re
 const db = require('./db');
 const { assessZone } = require('./ai-engine');
 const { nearestCampForLocation, buildCameraInjurySummary, summarizeDetectionMetrics } = require('./cctv-pipeline');
+const { sanitizeIncidentForPersistence } = require('./incident-privacy');
 const SESSION_ID = process.env.SESSION_ID || 'demo-session';
 const CAMP_LOCATIONS = [
   { id: 'camp-north', name: 'North Aid Camp', lat: 26.9136, lng: 75.7861 },
@@ -181,8 +182,12 @@ function nearestAvailableResponder(targetLat, targetLng) {
 function logIncident(incident) {
   incidents.unshift(incident);
   if (incidents.length > 200) incidents.pop();
-  fs.appendFile(LOG_FILE, JSON.stringify(incident) + '\n', () => {});
-  void db.insertIncident(incident, SESSION_ID).catch(err => console.error('DB incident insert failed:', err.message));
+
+  // Keep the live event available in memory, but never duplicate raw attendee
+  // submissions or uploaded media into append-only incident persistence.
+  const persistedIncident = sanitizeIncidentForPersistence(incident);
+  fs.appendFile(LOG_FILE, JSON.stringify(persistedIncident) + '\n', () => {});
+  void db.insertIncident(persistedIncident, SESSION_ID).catch(err => console.error('DB incident insert failed:', err.message));
 }
 
 function randomChoice(items) {

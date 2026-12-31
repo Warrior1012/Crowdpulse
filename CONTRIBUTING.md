@@ -47,7 +47,7 @@ GitHub Actions runs the repository's frontend, backend, and AI-service checks on
 - Clearly identify simulator output as synthetic; never label it as a live observation.
 - Treat camera counts and AI predictions as fallible estimates, not as the sole basis for emergency decisions.
 - Keep credentials in deployment environment variables, not source control.
-- Treat `backend/data/incidents.log.jsonl` and database attendee/report records as sensitive runtime data. They may contain personal information, location coordinates, transcripts, and uploaded media. Keep them out of Git and redact them before sharing diagnostics.
+- Treat `backend/data/incidents.log.jsonl` and database attendee/report records as sensitive runtime data. Historical logs may contain personal information, location coordinates, transcripts, and uploaded media. The dedicated `attendee_reports` table continues to hold full report details for dashboard workflows. Keep runtime records out of Git and redact them before sharing diagnostics.
 - Do not remove the remaining legacy Dockerfiles or retire existing services until the native deployment has been smoke-tested and traffic has been deliberately migrated.
 - Do not replace or recreate the existing PostgreSQL database as part of routine deployment work.
 - Avoid introducing Redis or another shared event bus unless multi-instance deployment actually requires it and the architecture is updated intentionally.

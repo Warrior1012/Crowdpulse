@@ -22,11 +22,11 @@ Please avoid including real credentials, personal information, attendee data, or
 
 ## Runtime incident data and attendee privacy
 
-The backend writes incident events to `backend/data/incidents.log.jsonl`. Depending on the event, records can include attendee names, contact details, location coordinates, free-text descriptions or transcripts, and uploaded image/audio data URLs.
+The backend writes incident events to `backend/data/incidents.log.jsonl`. The current persistence path stores a summary for attendee incident reports and strips raw camera image/audio data and transcripts from camera-event logs. The separate `attendee_reports` database table still stores full report details and media for dashboard workflows. Older log files and database incident rows created before this redaction may still contain attendee names, contact details, coordinates, free-text descriptions or transcripts, and uploaded data URLs.
 
 Treat this file and database incident/report records as sensitive personal data:
 
-- Do not commit runtime logs, attendee records, media, or production data.
+- Do not commit runtime logs, attendee records, media, or production data. The redaction helper must remain covered by the backend privacy regression test.
 - Restrict access to the host and database; do not attach raw records to public issues or pull requests.
 - Define and enforce a retention/deletion policy appropriate for the event and applicable privacy obligations.
 - Redact names, contact details, precise locations, transcripts, and media before sharing diagnostic samples.

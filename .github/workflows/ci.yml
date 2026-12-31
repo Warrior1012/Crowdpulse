@@ -45,8 +45,10 @@ jobs:
           node --check backend/ai-engine.js
           node --check backend/simulator.js
           node --check backend/cctv-pipeline.js
+          node --check backend/incident-privacy.js
       - name: Run CCTV pipeline unit tests
-        run: node backend/cctv-pipeline.test.js
+        run: npm test
+        working-directory: backend
 
   ai-service:
     name: Python AI service and model smoke tests
