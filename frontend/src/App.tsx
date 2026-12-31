@@ -18,7 +18,7 @@ const MAX_PANIC_MARKERS = 20;
 type AppTab = 'feed' | 'attendee' | 'analytics';
 const TABS: Array<[AppTab, string]> = [['feed', 'Ops feed'], ['attendee', 'Attendee app'], ['analytics', 'Analytics']];
 
-function Dashboard({ onLogout }: { onLogout: () => void }) {
+function Dashboard() {
   const [venueCenter, setVenueCenter] = useState<[number, number]>([26.912, 75.787]);
   const [zones, setZones] = useState<Zone[]>([]);
   const [responders, setResponders] = useState<Responder[]>([]);
@@ -322,7 +322,6 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
         offline={offline}
         onToggleOffline={handleToggleOffline}
         onDemoAction={handleDemoAction}
-        onLogout={onLogout}
       />
 
       <AnimatePresence>{backendDown && (
@@ -480,5 +479,5 @@ function Legend({ color, label }: { color: string; label: string }) {
 }
 
 export default function App() {
-  return <Dashboard onLogout={() => {}} />;
+  return <Dashboard />;
 }
