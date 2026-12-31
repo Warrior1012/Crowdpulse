@@ -18,6 +18,7 @@ Thanks for helping improve CrowdPulse. The project is a prototype for crowd moni
 - Copy `backend/.env.example` to `backend/.env` and configure local credentials.
 - Start the API with `npm start`.
 - Run the simulator separately with `npm run simulate` when synthetic readings are needed.
+- Run backend syntax checks with `npm run check` and the CCTV pipeline test with `npm test` from `backend/`.
 
 ### Frontend
 
@@ -36,8 +37,7 @@ Thanks for helping improve CrowdPulse. The project is a prototype for crowd moni
 Before opening a pull request, run the checks relevant to your change:
 
 - Frontend: `npm run build` from `frontend/`.
-- Backend syntax: `node --check backend/server.js`, plus checks for any other JavaScript files changed.
-- CCTV pipeline: `node backend/cctv-pipeline.test.js`.
+- Backend: `npm run check` and `npm test` from `backend/`.
 - AI service: `python -m py_compile ai-service/app.py ai-service/test_app.py` and `python ai-service/test_app.py`.
 
 GitHub Actions runs the repository's frontend, backend, and AI-service checks on pushes and pull requests to `main`.
