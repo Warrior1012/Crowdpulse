@@ -11,6 +11,9 @@ async function hashPassword(password) {
   if (typeof password !== 'string' || !password) {
     throw new TypeError('password must be a non-empty string');
   }
+  if (Buffer.byteLength(password, 'utf8') > 72) {
+    throw new RangeError('bcrypt passwords must not exceed 72 UTF-8 bytes');
+  }
   return bcrypt.hash(password, BCRYPT_ROUNDS);
 }
 
@@ -24,6 +27,9 @@ async function verifyPassword(password, storedHash) {
   }
 
   if (BCRYPT_RE.test(storedHash)) {
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      return { valid: false, needsRehash: false };
+    }
     return {
       valid: await bcrypt.compare(password, storedHash),
       needsRehash: false,

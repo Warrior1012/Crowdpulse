@@ -16,6 +16,8 @@ async function run() {
   assert.match(hash, /^\$2[aby]\$12\$/);
   assert.deepEqual(await verifyPassword(password, hash), { valid: true, needsRehash: false });
   assert.deepEqual(await verifyPassword('wrong-password', hash), { valid: false, needsRehash: false });
+  assert.deepEqual(await verifyPassword('😀'.repeat(19), hash), { valid: false, needsRehash: false });
+  await assert.rejects(() => hashPassword('😀'.repeat(19)), /72 UTF-8 bytes/);
 
   const legacyHash = crypto.createHash('sha256').update(password).digest('hex');
   assert.deepEqual(await verifyPassword(password, legacyHash), { valid: true, needsRehash: true });

@@ -643,7 +643,7 @@ function applySensorReading(zoneId, count, source) {
 app.post('/api/auth/login', loginRateLimit, async (req, res) => {
   const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  if (!username || !password || username.length > 64 || password.length > 72) {
+  if (!username || !password || username.length > 64 || Buffer.byteLength(password, 'utf8') > 72) {
     return res.status(400).json({ error: 'A valid username and password are required.' });
   }
 
