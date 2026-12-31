@@ -7,8 +7,7 @@ import OpsFeed from './components/OpsFeed';
 import AttendeePanel from './components/AttendeePanel';
 import AnalyticsPanel from './components/AnalyticsPanel';
 import AICopilotPanel from './components/AICopilotPanel';
-import { getJSON, postJSON, createSocket, getToken, clearToken } from './api';
-import LoginScreen from './components/LoginScreen';
+import { getJSON, postJSON, createSocket } from './api';
 import type { AIAssessment, AdminMapSnapshot, AttendeeMarker, CasualtyMarker, DemoAction, DemoPayload, Incident, PanicPing, Responder, UploadedReportMarker, Zone, ZoneUpdatePayload, VenueCenter } from './models';
 import type { Socket } from 'socket.io-client';
 interface PanicEvent extends Incident { lat?: number; lng?: number }
@@ -470,7 +469,7 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
         <span>·</span>
         <a className="text-cp-muted hover:text-cp-text hover:underline" href="/terms.html">Terms of Use</a>
         <span>·</span>
-        <span>CrowdPulse prototype, JWT-secured session</span>
+        <span>CrowdPulse prototype · authentication disabled</span>
       </footer>
     </div>
   );
@@ -481,11 +480,5 @@ function Legend({ color, label }: { color: string; label: string }) {
 }
 
 export default function App() {
-  const [authenticated, setAuthenticated] = useState(Boolean(getToken()));
-  if (!authenticated) return <LoginScreen onLogin={() => setAuthenticated(true)} />;
-  const handleLogout = () => {
-    clearToken();
-    setAuthenticated(false);
-  };
-  return <Dashboard onLogout={handleLogout} />;
+  return <Dashboard onLogout={() => {}} />;
 }
