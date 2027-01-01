@@ -6,11 +6,12 @@ CrowdPulse is a full-stack crowd-monitoring and incident-response **prototype**.
 
 ## Current deployment
 
-- Dashboard/API: https://crowdpulse-5z8o.onrender.com
-- AI service: https://crowdpulse-ai-native.onrender.com
-- Hosting: Render (the active Node.js service currently uses the repository Dockerfile).
-- Database: a separate Supabase PostgreSQL project in the Mumbai region. The initial application schema and six venue SOP records have been applied.
-- The active Render service must have its `DATABASE_URL` updated to the new CrowdPulse Supabase database before database persistence is considered operational. Do not point it at another project's database.
+- **Frontend dashboard (Vercel):** https://crowdpulse-ivory.vercel.app
+- **Backend API + Socket.IO (Render):** https://crowdpulse-5z8o.onrender.com
+- **Python AI service (Render):** https://crowdpulse-ai-native.onrender.com
+- **Database:** a separate Supabase PostgreSQL project in the Mumbai region. The initial application schema and six venue SOP records have been applied.
+- Vercel's `VITE_API_URL` build variable is set to the Render backend origin for Production and Preview. Vite embeds this value into the browser bundle, so redeploy the frontend after changing it.
+- The active Render service must have its `DATABASE_URL` updated to the CrowdPulse Supabase database before database persistence is considered operational. Do not point it at another project's database.
 
 The active Render service currently runs with `PROTOTYPE_AUTH_DISABLED=true` and `ENABLE_SIMULATED_SENSOR_FEED=true` in its Docker image. This is a public, no-login demonstration configuration: API and Socket.IO authentication/role checks are bypassed. Do not use it for real events, real attendee information, or operational deployments.
 
@@ -18,7 +19,7 @@ The simulated sensor feed produces synthetic values; it is not connected to phys
 
 ## Architecture
 
-- **Frontend:** React + Vite; the deployed dashboard bundle is served from `backend/public/`.
+- **Frontend:** React + Vite. The public dashboard is deployed on Vercel; the Render Docker backend can also serve the built bundle from `backend/public/`.
 - **Backend:** Node.js, Express, Socket.IO, and PostgreSQL via `pg`.
 - **Simulator:** `backend/simulator.js` sends synthetic zone readings to the backend.
 - **AI service:** Python/FastAPI under `ai-service/`, with scikit-learn/XGBoost model artifacts.
@@ -65,7 +66,7 @@ npm install
 npm run dev
 ```
 
-The backend serves the committed bundle in `backend/public/`. Rebuild/copy the frontend output there when deploying frontend source changes through the Docker backend.
+The backend can serve the committed bundle in `backend/public/` when using the combined Render deployment. The separate Vercel frontend reads its API origin from `VITE_API_URL`; leave this empty for local development so Vite proxies API and Socket.IO requests to localhost:4000. Set it to the deployed backend origin for hosted frontend builds.
 
 ## Database setup
 
@@ -92,7 +93,7 @@ Current prototype image settings:
 
 The backend's `/api/health` endpoint checks PostgreSQL and returns HTTP 503 when the database is unavailable. However, the current prototype startup path can continue in in-memory fallback mode if PostgreSQL is unavailable. In-memory readings are lost on restart and must not be mistaken for persisted data.
 
-The separate AI service has been observed starting and loading its models, but its public health and inference endpoints still require an end-to-end response check. A service marked LIVE is not proof that every endpoint or integration works.
+The separate AI service is deployed independently. Backend logs have recorded successful prediction responses, but this does not replace a complete browser-to-API-to-AI end-to-end test. A service marked LIVE is not proof that every endpoint or integration works.
 
 ## Verification
 
