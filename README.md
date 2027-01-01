@@ -138,7 +138,7 @@ Set SENSOR_INGEST_API_KEY in the Render backend environment to a unique random s
 node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 ```
 
-Store the same secret in the device/gateway secret store. Do not put it in frontend code, firmware source control, screenshots, or public documentation. The endpoint is independently protected even while the public prototype dashboard has authentication disabled. Each device is rate-limited and its readings are labelled hardware:<deviceId> so they remain distinguishable from simulated-iot readings.
+Store the same secret in the device/gateway secret store. Do not put it in frontend code, firmware source control, screenshots, or public documentation. The endpoint is independently protected even while the public prototype dashboard has authentication disabled. Each device is rate-limited and its readings are labelled `hardware:<deviceId>` so they remain distinguishable from simulated-iot readings.
 
 When a physical feed is configured and validated, set ENABLE_SIMULATED_SENSOR_FEED=false in the Render backend environment to stop synthetic readings. Do not disable the simulator until the real device is actively posting and its counts have been checked against a known reference. The endpoint receives counts only; it does not itself perform camera detection, object tracking, or sensor calibration.
 ## Security and production limitations
