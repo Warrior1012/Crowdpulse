@@ -1,6 +1,8 @@
 from fastapi import FastAPI, Body
 from pydantic import BaseModel, Field
 import numpy as np
+import threading as _threading
+from threadpoolctl import threadpool_limits as _threadpool_limits
 
 app = FastAPI(title='CrowdPulse Local AI', version='1.0.0')
 
@@ -19,6 +21,31 @@ _SURGE_META = _os.path.join(_os.path.dirname(__file__), 'models', 'wuerzburg_sho
 _ANOM_META = _os.path.join(_os.path.dirname(__file__), 'models', 'wuerzburg_short_history_anomaly_metadata.json')
 SURGE_MODEL = _joblib.load(_SURGE_PATH) if _os.path.exists(_SURGE_PATH) else None
 ANOM_MODEL = _joblib.load(_ANOM_PATH) if _os.path.exists(_ANOM_PATH) else None
+
+# Keep model inference predictable on small hosted instances. The Node
+# backend also throttles requests; this lock prevents overlapping model
+# calls from multiplying CPU and BLAS/joblib worker counts.
+try:
+    _AI_INFERENCE_THREADS = min(max(int(_os.getenv('AI_INFERENCE_THREADS', '1')), 1), 4)
+except ValueError:
+    _AI_INFERENCE_THREADS = 1
+_INFERENCE_LOCK = _threading.Lock()
+
+
+def _configure_model_workers(model):
+    if model is None:
+        return
+    try:
+        params = model.get_params(deep=False)
+        if 'n_jobs' in params:
+            model.set_params(n_jobs=_AI_INFERENCE_THREADS)
+    except (AttributeError, TypeError, ValueError):
+        # threadpool_limits below still bounds native math libraries.
+        pass
+
+
+_configure_model_workers(SURGE_MODEL)
+_configure_model_workers(ANOM_MODEL)
 SURGE_META = _json.load(open(_SURGE_META)) if _os.path.exists(_SURGE_META) else {}
 ANOM_META = _json.load(open(_ANOM_META)) if _os.path.exists(_ANOM_META) else {}
 SURGE_VERSION = 'WuerzburgNextHourSurge-XGBoost-v2.1'
@@ -141,6 +168,8 @@ def health():
         'anomalyModelLoaded': ANOM_MODEL is not None,
         'flowModelLoaded': FLOW_MODEL is not None if 'FLOW_MODEL' in globals() else False,
         'version': '2.1.0',
+        'inferenceThreads': _AI_INFERENCE_THREADS,
+        'inferenceConcurrency': 1,
     }
 
 
@@ -157,10 +186,12 @@ def predict(payload: dict = Body(...)):
     if SURGE_MODEL is None or ANOM_MODEL is None:
         return {'available': False, 'error': 'real-data dynamics models are not installed'}
     row, history_len = _history_row(features)
-    surge = float(SURGE_MODEL.predict_proba(row[_FEATURES])[0,1])
-    anomaly_row = row[_ANOM_FEATURES].astype(float).replace([np.inf,-np.inf],np.nan).fillna(0)
-    decision = float(ANOM_MODEL.decision_function(anomaly_row)[0])
-    anomaly = _anomaly_from_decision(decision)
+    with _INFERENCE_LOCK:
+        with _threadpool_limits(limits=_AI_INFERENCE_THREADS):
+            surge = float(SURGE_MODEL.predict_proba(row[_FEATURES])[0,1])
+            anomaly_row = row[_ANOM_FEATURES].astype(float).replace([np.inf,-np.inf],np.nan).fillna(0)
+            decision = float(ANOM_MODEL.decision_function(anomaly_row)[0])
+            anomaly = _anomaly_from_decision(decision)
     confidence = float(np.clip(abs(surge-0.5)*2, 0, 1))
     return {
         'available': True,
@@ -184,6 +215,7 @@ def predict(payload: dict = Body(...)):
 # emergency/stampede probability model.
 _FLOW_MODEL_PATH = _os.path.join(_os.path.dirname(__file__), 'models', 'wuerzburg_flow_xgb.joblib')
 FLOW_MODEL = _joblib.load(_FLOW_MODEL_PATH) if _os.path.exists(_FLOW_MODEL_PATH) else None
+_configure_model_workers(FLOW_MODEL)
 FLOW_MODEL_VERSION = 'WuerzburgFootTrafficNextHour-XGBoost-v1'
 
 class HourPoint(BaseModel):
@@ -246,7 +278,9 @@ def flow_forecast(req: FlowForecastRequest):
     if FLOW_MODEL is None:
         return {'available': False, 'error': 'trained flow model is not installed'}
     x, last = _flow_row(req)
-    pred = max(0.0, float(FLOW_MODEL.predict(x)[0]))
+    with _INFERENCE_LOCK:
+        with _threadpool_limits(limits=_AI_INFERENCE_THREADS):
+            pred = max(0.0, float(FLOW_MODEL.predict(x)[0]))
     current = float(last['n_pedestrians'])
     growth = (pred-current)/max(abs(current),1.0)
     return {'available': True, 'forecastNextHour': round(pred,2), 'currentHourCount': round(current,2), 'forecastGrowthFraction': round(float(growth),4), 'model': FLOW_MODEL_VERSION, 'source': 'real-trained-wuerzburg-flow-model', 'disclaimer': 'Flow forecast only; not an emergency-risk probability.'}
