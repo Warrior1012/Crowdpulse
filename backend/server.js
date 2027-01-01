@@ -14,6 +14,8 @@ const db = require('./db');
 const { assessZone } = require('./ai-engine');
 const { nearestCampForLocation, buildCameraInjurySummary, summarizeDetectionMetrics } = require('./cctv-pipeline');
 const { sanitizeIncidentForPersistence } = require('./incident-privacy');
+const { createSensorApiKeyMiddleware, validateHardwareSensorReading } = require('./sensor-ingest-security');
+const requireSensorApiKey = createSensorApiKeyMiddleware();
 const SESSION_ID = process.env.SESSION_ID || 'demo-session';
 const PROTOTYPE_AUTH_DISABLED = process.env.PROTOTYPE_AUTH_DISABLED === 'true';
 const CAMP_LOCATIONS = [
@@ -104,7 +106,7 @@ function rateLimit(maxRequests, windowMs) {
     // Include clientId (when the caller sends one) so that on a single
     // demo machine, distinct browser tabs are rate-limited separately
     // instead of all sharing one bucket keyed only on localhost's IP.
-    const key = ip + ':' + (req.body?.clientId || 'anon');
+    const key = ip + ':' + (req.body?.clientId || req.body?.deviceId || 'anon');
     const now = Date.now();
     const recent = (rateLimitBuckets.get(key) || []).filter(t => now - t < windowMs);
     if (recent.length >= maxRequests) {
@@ -515,6 +517,50 @@ function recordPanicReport(lat, lng, clientId) {
   return { zoneId: zone ? zone.id : null, zoneName: zone ? zone.name : null };
 }
 
+const AI_ASSESSMENT_COOLDOWN_MS = Math.min(
+  Math.max(Number(process.env.AI_ASSESSMENT_COOLDOWN_MS) || 10_000, 2_000),
+  60_000
+);
+const aiAssessmentState = new Map();
+let aiAssessmentQueue = Promise.resolve();
+
+function scheduleAiAssessment(zoneId, source = 'unknown') {
+  const now = Date.now();
+  let state = aiAssessmentState.get(zoneId);
+  if (!state) {
+    state = { lastScheduledAt: 0, inFlight: null, lastResult: null };
+    aiAssessmentState.set(zoneId, state);
+  }
+
+  // Sensor readings may arrive every two seconds. Do not ask the remote
+  // model to recompute the same zone on every ping, and never queue a
+  // duplicate while the previous inference is still running.
+  if (state.inFlight) return state.inFlight;
+  if (now - state.lastScheduledAt < AI_ASSESSMENT_COOLDOWN_MS) {
+    return Promise.resolve(state.lastResult);
+  }
+
+  state.lastScheduledAt = now;
+  state.inFlight = aiAssessmentQueue
+    .then(() => runAiAssessment(zoneId, source))
+    .then(result => {
+      state.lastResult = result;
+      return result;
+    })
+    .catch(err => {
+      console.error('[AI] queued assessment failed for ' + zoneId + ':', err.message);
+      return null;
+    })
+    .finally(() => {
+      state.inFlight = null;
+    });
+
+  // A single process-wide queue bounds concurrent model calls. A failed
+  // prediction must not poison the queue for later zones.
+  aiAssessmentQueue = state.inFlight.catch(() => null);
+  return state.inFlight;
+}
+
 async function runAiAssessment(zoneId, source = 'unknown') {
   const s = zoneState[zoneId];
   if (!s) return null;
@@ -577,7 +623,7 @@ function applySensorReading(zoneId, count, source) {
   };
   void db.insertZoneReading({ sessionId: SESSION_ID, zoneId, count: s.count, source, ts: payload.ts }).catch(err => console.error('DB zone reading insert failed:', err.message));
   void publishEvent('zoneUpdate', payload);
-  void runAiAssessment(zoneId, source);
+  void scheduleAiAssessment(zoneId, source);
 
   // Predictive caution: fires once while trending up but before crossing.
   if (predictive && prevStatus !== 'critical' && !s._predictiveFired) {
@@ -850,6 +896,29 @@ app.post('/api/sensor-ping', requireAuth, requireRole('sensor','admin','operator
   const result = applySensorReading(zoneId, count, source || 'unlabeled-sensor');
   if (!result) return res.status(404).json({ error: 'unknown zoneId' });
   res.json({ ok: true, result });
+});
+
+// Dedicated hardware endpoint. Unlike prototype dashboard routes, this
+// always requires a separate secret, even when PROTOTYPE_AUTH_DISABLED=true.
+app.post('/api/sensors/ingest', requireSensorApiKey, rateLimit(120, 60_000), (req, res) => {
+  const validationError = validateHardwareSensorReading(req.body, ZONES);
+  if (validationError) return res.status(400).json({ error: validationError });
+
+  const { deviceId, zoneId, count } = req.body;
+  const source = 'hardware:' + deviceId;
+  const result = applySensorReading(zoneId, count, source);
+  if (!result) return res.status(404).json({ error: 'unknown zoneId' });
+
+  console.info('[hardware-sensor] accepted reading', { deviceId, zoneId, count });
+  return res.status(202).json({
+    ok: true,
+    accepted: true,
+    deviceId,
+    zoneId,
+    count,
+    source,
+    receivedAt: timeNow(),
+  });
 });
 
 // Attendee reports/updates their own coordinates (manual input, since real
