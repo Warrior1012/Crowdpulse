@@ -9,7 +9,7 @@
     "simulate": "node simulator.js",
     "db:check": "node check-db.js",
     "check": "node --check server.js && node --check db.js && node --check ai-engine.js && node --check simulator.js && node --check cctv-pipeline.js && node --check incident-privacy.js && node --check auth-security.js",
-    "test": "node cctv-pipeline.test.js && node incident-privacy.test.js && node auth-security.test.js && node auth-db.test.js"
+    "test": "node cctv-pipeline.test.js && node incident-privacy.test.js && node auth-security.test.js && node auth-db.test.js && node sensor-ingest-security.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
